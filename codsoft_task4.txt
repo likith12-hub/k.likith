@@ -1,0 +1,586 @@
+"""
+=================================================================
+   CODSOFT PYTHON PROGRAMMING INTERNSHIP - TASK 4
+   ROCK-PAPER-SCISSORS GAME (EXTENDED / LONG EDITION)
+=================================================================
+This program is a feature-rich command-line Rock-Paper-Scissors
+game. It satisfies the core internship requirement:
+
+    "Prompt the user to choose rock, paper, or scissors. Generate
+    a random choice for the computer. Determine the winner.
+    Display the user's choice, the computer's choice, and the
+    result. Keep track of scores for multiple rounds. Ask the
+    user if they want to play again. Design a user-friendly
+    interface with clear instructions and feedback."
+
+...and then goes well beyond it by adding:
+
+    EXTENDED GAME MODE
+        - Classic mode: Rock, Paper, Scissors
+        - Extended mode: Rock, Paper, Scissors, Lizard, Spock
+          (a 5-way variant with more complex win conditions)
+
+    MATCH FORMATS
+        - Casual mode: play round after round, score tracked
+          indefinitely until the user quits
+        - Best-of-N mode: play a match to the first player who
+          wins a target number of rounds (e.g. Best of 5)
+
+    DETAILED STATISTICS
+        - Running score for player and computer
+        - Tie counter
+        - Win/loss/tie percentages
+        - Longest win streak for the player
+        - Full round-by-round history log, viewable on demand
+        - Computer's move frequency breakdown (for fun/insight)
+
+    USER EXPERIENCE
+        - Clear instructions and an in-app help/rules menu
+        - Input validation (only accepts valid moves, valid
+          menu choices, valid yes/no answers)
+        - Friendly, descriptive feedback after every round
+        - Option to reset the score at any time
+        - Graceful exit with a final match summary
+
+Author : CodSoft Intern
+Version: 3.0 (Extended / Long Edition)
+=================================================================
+"""
+
+import random
+from collections import Counter
+
+# -----------------------------------------------------------------
+# GAME CONSTANTS
+# -----------------------------------------------------------------
+CLASSIC_MOVES = ["rock", "paper", "scissors"]
+EXTENDED_MOVES = ["rock", "paper", "scissors", "lizard", "spock"]
+
+CLASSIC_ALIASES = {"r": "rock", "p": "paper", "s": "scissors"}
+EXTENDED_ALIASES = {"r": "rock", "p": "paper", "s": "scissors", "l": "lizard", "sp": "spock"}
+
+MOVE_EMOJI = {
+    "rock": "🪨",
+    "paper": "📄",
+    "scissors": "✂️",
+    "lizard": "🦎",
+    "spock": "🖖",
+}
+
+# Classic win rules: key beats value
+CLASSIC_RULES = {
+    "rock": "scissors",
+    "paper": "rock",
+    "scissors": "paper",
+}
+
+# Extended win rules ("Rock-Paper-Scissors-Lizard-Spock"):
+# Rock crushes Scissors, Scissors cuts Paper, Paper covers Rock,
+# Rock crushes Lizard, Lizard poisons Spock, Spock smashes Scissors,
+# Scissors decapitates Lizard, Lizard eats Paper, Paper disproves Spock,
+# Spock vaporizes Rock.
+EXTENDED_RULES = {
+    "rock": ["scissors", "lizard"],
+    "paper": ["rock", "spock"],
+    "scissors": ["paper", "lizard"],
+    "lizard": ["spock", "paper"],
+    "spock": ["scissors", "rock"],
+}
+
+EXTENDED_REASONS = {
+    ("rock", "scissors"): "Rock crushes Scissors",
+    ("rock", "lizard"): "Rock crushes Lizard",
+    ("paper", "rock"): "Paper covers Rock",
+    ("paper", "spock"): "Paper disproves Spock",
+    ("scissors", "paper"): "Scissors cuts Paper",
+    ("scissors", "lizard"): "Scissors decapitates Lizard",
+    ("lizard", "spock"): "Lizard poisons Spock",
+    ("lizard", "paper"): "Lizard eats Paper",
+    ("spock", "scissors"): "Spock smashes Scissors",
+    ("spock", "rock"): "Spock vaporizes Rock",
+}
+
+
+# =================================================================
+# SECTION 1: CORE GAME ENGINE
+# =================================================================
+class RockPaperScissorsGame:
+    """
+    The RockPaperScissorsGame class manages all game state and
+    logic, including move validation, winner determination,
+    score tracking, streak tracking, and round history.
+    """
+
+    def __init__(self, extended_mode=False):
+        self.extended_mode = extended_mode
+        self.moves = EXTENDED_MOVES if extended_mode else CLASSIC_MOVES
+        self.aliases = EXTENDED_ALIASES if extended_mode else CLASSIC_ALIASES
+
+        self.player_score = 0
+        self.computer_score = 0
+        self.tie_count = 0
+        self.round_number = 0
+
+        self.current_streak = 0
+        self.longest_streak = 0
+
+        self.history = []                 # List of round result dicts
+        self.computer_move_counter = Counter()
+
+    # -------------------------------------------------------------
+    # 1.1 MOVE GENERATION AND VALIDATION
+    # -------------------------------------------------------------
+    def get_computer_move(self):
+        """Randomly select a move for the computer from the active move set."""
+        move = random.choice(self.moves)
+        self.computer_move_counter[move] += 1
+        return move
+
+    def normalize_move(self, raw_input):
+        """
+        Convert user input into a standard move name. Accepts full
+        words ('rock') or single-letter shortcuts ('r'). Returns
+        None if the input is not recognized.
+        """
+        cleaned = raw_input.strip().lower()
+        if cleaned in self.moves:
+            return cleaned
+        if cleaned in self.aliases:
+            return self.aliases[cleaned]
+        return None
+
+    # -------------------------------------------------------------
+    # 1.2 WINNER DETERMINATION
+    # -------------------------------------------------------------
+    def determine_winner(self, player_move, computer_move):
+        """
+        Determine the result of a single round. Returns a tuple of
+        (result, reason) where result is one of "player", "computer",
+        or "tie", and reason is a short explanation string.
+        """
+        if player_move == computer_move:
+            return "tie", "Both players chose the same move."
+
+        if not self.extended_mode:
+            if CLASSIC_RULES[player_move] == computer_move:
+                return "player", f"{player_move.capitalize()} beats {computer_move.capitalize()}."
+            else:
+                return "computer", f"{computer_move.capitalize()} beats {player_move.capitalize()}."
+        else:
+            if computer_move in EXTENDED_RULES[player_move]:
+                reason = EXTENDED_REASONS.get((player_move, computer_move), "")
+                return "player", reason
+            elif player_move in EXTENDED_RULES[computer_move]:
+                reason = EXTENDED_REASONS.get((computer_move, player_move), "")
+                return "computer", reason
+            else:
+                # Should not happen given complete rule tables, but kept safe
+                return "tie", "Unable to determine a winner for this combination."
+
+    # -------------------------------------------------------------
+    # 1.3 PLAYING A SINGLE ROUND
+    # -------------------------------------------------------------
+    def play_round(self, player_move):
+        """
+        Play one full round: generate the computer's move, determine
+        the winner, update scores/streaks/history, and return a
+        dictionary describing the round's outcome.
+        """
+        self.round_number += 1
+        computer_move = self.get_computer_move()
+        result, reason = self.determine_winner(player_move, computer_move)
+
+        if result == "player":
+            self.player_score += 1
+            self.current_streak += 1
+            self.longest_streak = max(self.longest_streak, self.current_streak)
+        elif result == "computer":
+            self.computer_score += 1
+            self.current_streak = 0
+        else:
+            self.tie_count += 1
+            self.current_streak = 0
+
+        round_data = {
+            "round": self.round_number,
+            "player_move": player_move,
+            "computer_move": computer_move,
+            "result": result,
+            "reason": reason,
+        }
+        self.history.append(round_data)
+        return round_data
+
+    # -------------------------------------------------------------
+    # 1.4 STATISTICS AND REPORTING
+    # -------------------------------------------------------------
+    def get_total_rounds(self):
+        return self.player_score + self.computer_score + self.tie_count
+
+    def get_percentages(self):
+        total = self.get_total_rounds()
+        if total == 0:
+            return 0.0, 0.0, 0.0
+        win_pct = (self.player_score / total) * 100
+        loss_pct = (self.computer_score / total) * 100
+        tie_pct = (self.tie_count / total) * 100
+        return round(win_pct, 1), round(loss_pct, 1), round(tie_pct, 1)
+
+    def show_scoreboard(self):
+        win_pct, loss_pct, tie_pct = self.get_percentages()
+        print("\n" + "=" * 55)
+        print("                     SCOREBOARD")
+        print("=" * 55)
+        print(f"  Player Wins   : {self.player_score:<5} ({win_pct}%)")
+        print(f"  Computer Wins : {self.computer_score:<5} ({loss_pct}%)")
+        print(f"  Ties          : {self.tie_count:<5} ({tie_pct}%)")
+        print(f"  Total Rounds  : {self.get_total_rounds()}")
+        print(f"  Current Streak: {self.current_streak}")
+        print(f"  Longest Streak: {self.longest_streak}")
+        print("=" * 55)
+
+    def show_history(self):
+        if not self.history:
+            print("\n📭 No rounds played yet.")
+            return
+        print("\n" + "=" * 70)
+        print("                    ROUND-BY-ROUND HISTORY")
+        print("=" * 70)
+        for r in self.history:
+            outcome_label = {
+                "player": "You won ",
+                "computer": "CPU won",
+                "tie": "Tie    "
+            }[r["result"]]
+            p_emoji = MOVE_EMOJI.get(r["player_move"], "")
+            c_emoji = MOVE_EMOJI.get(r["computer_move"], "")
+            print(
+                f"Round {r['round']:<3} | You: {p_emoji} {r['player_move']:<9} "
+                f"vs CPU: {c_emoji} {r['computer_move']:<9} | {outcome_label} | {r['reason']}"
+            )
+        print("=" * 70)
+
+    def show_computer_move_breakdown(self):
+        total = sum(self.computer_move_counter.values())
+        if total == 0:
+            print("\n📭 The computer hasn't made any moves yet.")
+            return
+        print("\n" + "-" * 50)
+        print("        COMPUTER MOVE FREQUENCY BREAKDOWN")
+        print("-" * 50)
+        for move in self.moves:
+            count = self.computer_move_counter.get(move, 0)
+            pct = (count / total) * 100 if total else 0
+            bar = "█" * int(pct // 5)
+            print(f"  {move:<10}: {count:<3} ({pct:5.1f}%) {bar}")
+        print("-" * 50)
+
+    def reset_match(self):
+        """Reset scores, streaks, and history, but keep the same game mode."""
+        self.player_score = 0
+        self.computer_score = 0
+        self.tie_count = 0
+        self.round_number = 0
+        self.current_streak = 0
+        self.longest_streak = 0
+        self.history = []
+        self.computer_move_counter = Counter()
+        print("✔ Match has been reset. Scores and history cleared.")
+
+    def get_final_summary(self):
+        """Return a friendly closing message based on the final score."""
+        if self.player_score > self.computer_score:
+            return "🏆 Congratulations, you won the match overall!"
+        elif self.player_score < self.computer_score:
+            return "💻 The computer won the match overall. Better luck next time!"
+        else:
+            return "🤝 The match ended in an overall tie!"
+
+
+# =================================================================
+# SECTION 2: INPUT VALIDATION HELPERS
+# =================================================================
+def get_valid_choice(prompt, valid_choices):
+    """Repeatedly prompt until the user enters a recognized menu option."""
+    while True:
+        choice = input(prompt).strip()
+        if choice in valid_choices:
+            return choice
+        print("✘ Invalid choice. Please select a valid option.")
+
+
+def get_yes_no(prompt, default="y"):
+    """Repeatedly prompt for a yes/no answer, returning True/False."""
+    while True:
+        value = input(f"{prompt} (y/n) [default={default}]: ").strip().lower()
+        if value == "":
+            value = default
+        if value in ("y", "yes"):
+            return True
+        if value in ("n", "no"):
+            return False
+        print("✘ Please answer 'y' or 'n'.")
+
+
+def get_player_move(game):
+    """Repeatedly prompt until the player enters a valid move for the current mode."""
+    move_list = ", ".join(game.moves)
+    while True:
+        raw = input(f"Choose your move ({move_list}): ")
+        move = game.normalize_move(raw)
+        if move:
+            return move
+        print(f"✘ Invalid move. Please choose one of: {move_list} (or their first letters).")
+
+
+def get_positive_int(prompt, min_val=1, max_val=99):
+    """Repeatedly prompt until a valid integer in range is entered."""
+    while True:
+        value = input(prompt).strip()
+        try:
+            num = int(value)
+            if num < min_val or num > max_val:
+                print(f"✘ Please enter a number between {min_val} and {max_val}.")
+                continue
+            return num
+        except ValueError:
+            print("✘ Invalid input. Please enter a whole number.")
+
+
+# =================================================================
+# SECTION 3: DISPLAY / MENU FUNCTIONS
+# =================================================================
+def print_banner():
+    print("\n" + "*" * 60)
+    print("      🎮  ROCK-PAPER-SCISSORS GAME APPLICATION  🎮")
+    print("           CodSoft Internship Task 4 (Extended)")
+    print("*" * 60)
+
+
+def print_rules(extended_mode):
+    print("\n" + "-" * 60)
+    print("                      HOW TO PLAY")
+    print("-" * 60)
+    if not extended_mode:
+        print("  Classic Mode: Rock, Paper, Scissors")
+        print("    • Rock beats Scissors")
+        print("    • Scissors beats Paper")
+        print("    • Paper beats Rock")
+    else:
+        print("  Extended Mode: Rock, Paper, Scissors, Lizard, Spock")
+        print("    • Rock crushes Scissors and Lizard")
+        print("    • Paper covers Rock and disproves Spock")
+        print("    • Scissors cuts Paper and decapitates Lizard")
+        print("    • Lizard poisons Spock and eats Paper")
+        print("    • Spock smashes Scissors and vaporizes Rock")
+    print("  Identical moves result in a tie.")
+    print("-" * 60)
+
+
+def print_main_menu():
+    print("""
+========================= MAIN MENU =========================
+ [1]  Play a Round
+ [2]  Play a Best-of-N Match
+ [3]  View Scoreboard
+ [4]  View Round History
+ [5]  View Computer Move Breakdown
+ [6]  Switch Game Mode (Classic / Extended)
+ [7]  Reset Match (clear scores & history)
+ [8]  Show Rules / Help
+ [9]  Exit Game
+================================================================""")
+
+
+# =================================================================
+# SECTION 4: GAME MODE HANDLERS
+# =================================================================
+def play_single_round(game):
+    """Play exactly one round and display a detailed result."""
+    print(f"\n--- ROUND {game.round_number + 1} ---")
+    player_move = get_player_move(game)
+    round_data = game.play_round(player_move)
+
+    p_emoji = MOVE_EMOJI.get(round_data["player_move"], "")
+    c_emoji = MOVE_EMOJI.get(round_data["computer_move"], "")
+
+    print(f"\nYou chose      : {p_emoji} {round_data['player_move'].capitalize()}")
+    print(f"Computer chose : {c_emoji} {round_data['computer_move'].capitalize()}")
+
+    if round_data["result"] == "player":
+        print(f"\n🎉 You win this round! ({round_data['reason']})")
+    elif round_data["result"] == "computer":
+        print(f"\n💻 Computer wins this round! ({round_data['reason']})")
+    else:
+        print(f"\n🤝 It's a tie! ({round_data['reason']})")
+
+    print(f"\nScore — You: {game.player_score} | Computer: {game.computer_score} | Ties: {game.tie_count}")
+    if game.current_streak >= 2:
+        print(f"🔥 You're on a {game.current_streak}-round win streak!")
+
+
+def play_best_of_n(game):
+    """Play a match where the first to win a target number of rounds wins."""
+    target = get_positive_int("Enter how many round-wins are needed to win the match (e.g. 3): ", 1, 50)
+    print(f"\n🏁 Starting a Best-of match — first to {target} round wins takes the match!")
+
+    # Track match-specific wins separately from lifetime score, using a local count
+    match_player_wins = 0
+    match_computer_wins = 0
+
+    while match_player_wins < target and match_computer_wins < target:
+        print(f"\nMatch Score — You: {match_player_wins} | Computer: {match_computer_wins} (Target: {target})")
+        player_move = get_player_move(game)
+        round_data = game.play_round(player_move)
+
+        p_emoji = MOVE_EMOJI.get(round_data["player_move"], "")
+        c_emoji = MOVE_EMOJI.get(round_data["computer_move"], "")
+        print(f"\nYou chose      : {p_emoji} {round_data['player_move'].capitalize()}")
+        print(f"Computer chose : {c_emoji} {round_data['computer_move'].capitalize()}")
+
+        if round_data["result"] == "player":
+            match_player_wins += 1
+            print(f"🎉 You win this round! ({round_data['reason']})")
+        elif round_data["result"] == "computer":
+            match_computer_wins += 1
+            print(f"💻 Computer wins this round! ({round_data['reason']})")
+        else:
+            print(f"🤝 It's a tie! ({round_data['reason']})")
+
+    print("\n" + "=" * 50)
+    if match_player_wins == target:
+        print(f"🏆 MATCH OVER — You won the Best-of-{target * 2 - 1} match {match_player_wins}-{match_computer_wins}!")
+    else:
+        print(f"💻 MATCH OVER — Computer won the Best-of-{target * 2 - 1} match {match_computer_wins}-{match_player_wins}!")
+    print("=" * 50)
+
+
+def switch_game_mode(game):
+    print("\n--- SWITCH GAME MODE ---")
+    print("1. Classic (Rock, Paper, Scissors)")
+    print("2. Extended (Rock, Paper, Scissors, Lizard, Spock)")
+    choice = get_valid_choice("Enter your choice (1-2): ", ["1", "2"])
+
+    new_mode = (choice == "2")
+    if new_mode == game.extended_mode:
+        print("✔ You're already in that mode.")
+        return game
+
+    confirm = get_yes_no(
+        "Switching modes will reset your current match (scores/history). Continue?"
+    )
+    if not confirm:
+        print("✘ Mode switch cancelled.")
+        return game
+
+    new_game = RockPaperScissorsGame(extended_mode=new_mode)
+    mode_name = "Extended (RPSLS)" if new_mode else "Classic"
+    print(f"✔ Switched to {mode_name} mode. Match has been reset.")
+    return new_game
+
+
+# =================================================================
+# SECTION 5: MAIN PROGRAM LOOP
+# =================================================================
+def main():
+    """
+    The main entry point of the application. Asks the player which
+    mode to start in, then displays the main menu in a loop,
+    dispatching to the appropriate handler until the player exits.
+    """
+    print_banner()
+
+    print("\nBefore we begin, choose your game mode:")
+    print("1. Classic (Rock, Paper, Scissors)")
+    print("2. Extended (Rock, Paper, Scissors, Lizard, Spock)")
+    mode_choice = get_valid_choice("Enter your choice (1-2): ", ["1", "2"])
+    game = RockPaperScissorsGame(extended_mode=(mode_choice == "2"))
+    print_rules(game.extended_mode)
+
+    while True:
+        print_main_menu()
+        choice = get_valid_choice(
+            "Enter your choice (1-9): ",
+            [str(i) for i in range(1, 10)]
+        )
+
+        if choice == "1":
+            play_single_round(game)
+        elif choice == "2":
+            play_best_of_n(game)
+        elif choice == "3":
+            game.show_scoreboard()
+        elif choice == "4":
+            game.show_history()
+        elif choice == "5":
+            game.show_computer_move_breakdown()
+        elif choice == "6":
+            game = switch_game_mode(game)
+        elif choice == "7":
+            confirm = get_yes_no("Are you sure you want to reset all scores and history?")
+            if confirm:
+                game.reset_match()
+            else:
+                print("✘ Reset cancelled.")
+        elif choice == "8":
+            print_rules(game.extended_mode)
+        elif choice == "9":
+            game.show_scoreboard()
+            print(f"\n{game.get_final_summary()}")
+            print("\n👋 Thanks for playing Rock-Paper-Scissors! Goodbye!")
+            break
+
+        if choice != "9":
+            input("\nPress Enter to return to the main menu...")
+
+
+if __name__ == "__main__":
+    main()
+
+output:
+
+************************************************************
+        ROCK-PAPER-SCISSORS GAME APPLICATION  
+           CodSoft Internship Task 4 (Extended)
+************************************************************
+
+Before we begin, choose your game mode:
+1. Classic (Rock, Paper, Scissors)
+2. Extended (Rock, Paper, Scissors, Lizard, Spock)
+
+Enter your choice (1-2): 1
+
+------------------------------------------------------------
+                      HOW TO PLAY
+------------------------------------------------------------
+Classic Mode: Rock, Paper, Scissors
+• Rock beats Scissors
+• Scissors beats Paper
+• Paper beats Rock
+------------------------------------------------------------
+
+========================= MAIN MENU =========================
+ [1] Play a Round
+ [2] Play a Best-of-N Match
+ [3] View Scoreboard
+ [4] View Round History
+ [5] View Computer Move Breakdown
+ [6] Switch Game Mode
+ [7] Reset Match
+ [8] Show Rules / Help
+ [9] Exit Game
+============================================================
+
+Enter your choice (1-9): 1
+
+--- ROUND 1 ---
+Choose your move (rock, paper, scissors): rock
+
+You chose      :  Rock
+Computer chose :  Scissors
+
+ You win this round! (Rock beats Scissors.)
+
+Score — You: 1 | Computer: 0 | Ties: 0
+
+Press Enter to return to the main menu...

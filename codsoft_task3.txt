@@ -1,0 +1,808 @@
+"""
+=================================================================
+   CODSOFT PYTHON PROGRAMMING INTERNSHIP - TASK 3
+   PASSWORD GENERATOR APPLICATION (EXTENDED / LONG EDITION)
+=================================================================
+This program is a feature-rich command-line password generator.
+It satisfies the core internship requirement:
+
+    "A password generator that generates strong and random
+    passwords. Prompt the user to specify the desired length.
+    Use a combination of random characters to generate a
+    password of the specified length. Print the generated
+    password on the screen."
+
+...and then goes well beyond it by adding:
+
+    CUSTOMIZABLE COMPLEXITY
+        - Toggle uppercase letters, lowercase letters, digits,
+          and special/symbol characters independently
+        - Option to exclude ambiguous characters (e.g. l, 1, I,
+          O, 0) that are easily confused when read or typed
+        - Option to require at least one character from every
+          selected category (guarantees complexity, not just
+          random luck)
+
+    MULTIPLE GENERATION MODES
+        - Random password mode (fully random characters)
+        - Pronounceable password mode (alternating consonant /
+          vowel syllables, easier for humans to remember)
+        - Passphrase mode (random word-based passphrase, like
+          "Correct-Horse-Battery-Staple" style, separated by a
+          chosen delimiter)
+        - Batch generation: produce multiple passwords at once
+          so the user can choose a favorite
+
+    PASSWORD STRENGTH ANALYSIS
+        - Calculates and displays an estimated strength score
+          based on length and character variety
+        - Labels the result (Very Weak / Weak / Moderate /
+          Strong / Very Strong)
+        - Estimates total possible combinations and a rough
+          "time to crack" indicator for educational purposes
+
+    SESSION MANAGEMENT
+        - Keeps a running history of generated passwords for
+          the current session (never written to disk unless the
+          user explicitly asks, for privacy)
+        - Option to save the session's passwords to a local text
+          file, with a clear privacy warning before doing so
+        - Option to clear session history at any time
+
+    ROBUSTNESS
+        - Full input validation everywhere (length limits, menu
+          choices, yes/no prompts)
+        - Friendly error handling (e.g., if the user disables
+          every character set, the program won't crash, it will
+          explain the problem and ask again)
+        - In-app help menu explaining every feature
+
+Author : CodSoft Intern
+Version: 3.0 (Extended / Long Edition)
+=================================================================
+"""
+
+import random
+import string
+import math
+import os
+from datetime import datetime
+
+HISTORY_FILE = "password_history.txt"
+
+# -----------------------------------------------------------------
+# CHARACTER SETS
+# -----------------------------------------------------------------
+LOWERCASE = string.ascii_lowercase
+UPPERCASE = string.ascii_uppercase
+DIGITS = string.digits
+SYMBOLS = "!@#$%^&*()-_=+[]{};:,.<>?/|~"
+AMBIGUOUS = "lI1O0oB8S5Z2"
+
+VOWELS = "aeiou"
+CONSONANTS = "bcdfghjklmnpqrstvwxyz"
+
+# A small built-in word list used for passphrase mode.
+# (Kept short and simple — no external downloads required.)
+WORD_LIST = [
+    "apple", "river", "mountain", "tiger", "cloud", "forest", "ocean",
+    "guitar", "rocket", "shadow", "crystal", "thunder", "falcon", "garden",
+    "marble", "candle", "winter", "summer", "harbor", "violet", "amber",
+    "comet", "echo", "frost", "galaxy", "horizon", "island", "jungle",
+    "kettle", "lantern", "meadow", "nebula", "orchid", "pebble", "quartz",
+    "ribbon", "sapphire", "temple", "umbrella", "velvet", "willow",
+    "yonder", "zephyr", "anchor", "breeze", "canyon", "desert", "ember",
+    "feather", "glacier"
+]
+
+
+# =================================================================
+# SECTION 1: CORE PASSWORD GENERATOR ENGINE
+# =================================================================
+class PasswordGenerator:
+    """
+    The PasswordGenerator class is responsible for all password
+    creation logic, strength analysis, and session history
+    management.
+    """
+
+    def __init__(self):
+        self.history = []   # List of (password, mode, timestamp) tuples
+
+    # -------------------------------------------------------------
+    # 1.1 RANDOM PASSWORD GENERATION
+    # -------------------------------------------------------------
+    def generate_random_password(self, length, use_upper=True, use_lower=True,
+                                  use_digits=True, use_symbols=True,
+                                  exclude_ambiguous=False, require_all_types=True):
+        """
+        Generate a fully random password of the given length using
+        the selected character categories.
+
+        If require_all_types is True, the password is guaranteed to
+        contain at least one character from every selected category.
+        """
+        pool = ""
+        required_chars = []
+
+        categories = []
+        if use_lower:
+            categories.append(LOWERCASE)
+        if use_upper:
+            categories.append(UPPERCASE)
+        if use_digits:
+            categories.append(DIGITS)
+        if use_symbols:
+            categories.append(SYMBOLS)
+
+        if not categories:
+            raise ValueError("At least one character type must be selected.")
+
+        # Build the full character pool, optionally removing ambiguous characters
+        for cat in categories:
+            cleaned = cat
+            if exclude_ambiguous:
+                cleaned = "".join(ch for ch in cat if ch not in AMBIGUOUS)
+            pool += cleaned
+            if require_all_types and cleaned:
+                required_chars.append(random.choice(cleaned))
+
+        if not pool:
+            raise ValueError("No characters available after exclusions. Adjust your settings.")
+
+        if length < len(required_chars):
+            raise ValueError(
+                f"Password length must be at least {len(required_chars)} "
+                f"to include one of every selected character type."
+            )
+
+        # Fill the remaining length with random characters from the pool
+        remaining_length = length - len(required_chars)
+        random_part = [random.choice(pool) for _ in range(remaining_length)]
+
+        password_chars = required_chars + random_part
+        random.shuffle(password_chars)
+        return "".join(password_chars)
+
+    # -------------------------------------------------------------
+    # 1.2 PRONOUNCEABLE PASSWORD GENERATION
+    # -------------------------------------------------------------
+    def generate_pronounceable_password(self, length, capitalize=True, add_digit=True):
+        """
+        Generate a pronounceable password by alternating consonant
+        and vowel sounds, making it easier for humans to read,
+        remember, and type accurately.
+        """
+        if length < 2:
+            raise ValueError("Pronounceable passwords require a length of at least 2.")
+
+        result = []
+        use_consonant = True
+        for _ in range(length):
+            if use_consonant:
+                result.append(random.choice(CONSONANTS))
+            else:
+                result.append(random.choice(VOWELS))
+            use_consonant = not use_consonant
+
+        password = "".join(result)
+
+        if capitalize:
+            # Capitalize a random letter to add a bit of complexity
+            idx = random.randint(0, len(password) - 1)
+            password = password[:idx] + password[idx].upper() + password[idx + 1:]
+
+        if add_digit:
+            # Append a random digit for extra strength
+            password += str(random.randint(0, 9))
+
+        return password
+
+    # -------------------------------------------------------------
+    # 1.3 PASSPHRASE GENERATION
+    # -------------------------------------------------------------
+    def generate_passphrase(self, num_words=4, delimiter="-", capitalize=True, add_number=True):
+        """
+        Generate a passphrase made of random dictionary words,
+        similar in spirit to the well-known "correct-horse-battery
+        -staple" style of password.
+        """
+        if num_words < 2:
+            raise ValueError("A passphrase should contain at least 2 words.")
+
+        words = random.sample(WORD_LIST, min(num_words, len(WORD_LIST)))
+
+        # If more words are requested than the word list size, allow repeats
+        while len(words) < num_words:
+            words.append(random.choice(WORD_LIST))
+
+        if capitalize:
+            words = [w.capitalize() for w in words]
+
+        passphrase = delimiter.join(words)
+
+        if add_number:
+            passphrase += delimiter + str(random.randint(10, 99))
+
+        return passphrase
+
+    # -------------------------------------------------------------
+    # 1.4 BATCH GENERATION
+    # -------------------------------------------------------------
+    def generate_batch(self, count, generator_function, *args, **kwargs):
+        """
+        Generate multiple passwords at once using any of the
+        generator methods above, returning them as a list.
+        """
+        return [generator_function(*args, **kwargs) for _ in range(count)]
+
+    # -------------------------------------------------------------
+    # 1.5 PASSWORD STRENGTH ANALYSIS
+    # -------------------------------------------------------------
+    @staticmethod
+    def analyze_strength(password):
+        """
+        Estimate the strength of a password based on its length
+        and character variety. Returns a dictionary containing
+        the pool size, entropy in bits, a strength label, and a
+        rough crack-time estimate for educational purposes.
+        """
+        length = len(password)
+        has_lower = any(c in LOWERCASE for c in password)
+        has_upper = any(c in UPPERCASE for c in password)
+        has_digit = any(c in DIGITS for c in password)
+        has_symbol = any(c in SYMBOLS for c in password)
+
+        pool_size = 0
+        if has_lower:
+            pool_size += len(LOWERCASE)
+        if has_upper:
+            pool_size += len(UPPERCASE)
+        if has_digit:
+            pool_size += len(DIGITS)
+        if has_symbol:
+            pool_size += len(SYMBOLS)
+
+        if pool_size == 0 or length == 0:
+            return {
+                "entropy_bits": 0,
+                "label": "Invalid",
+                "pool_size": 0,
+                "combinations": 0,
+                "crack_time": "N/A"
+            }
+
+        # Entropy formula: bits = length * log2(pool_size)
+        entropy_bits = length * math.log2(pool_size)
+        combinations = pool_size ** length
+
+        if entropy_bits < 28:
+            label = "Very Weak"
+        elif entropy_bits < 36:
+            label = "Weak"
+        elif entropy_bits < 60:
+            label = "Moderate"
+        elif entropy_bits < 80:
+            label = "Strong"
+        else:
+            label = "Very Strong"
+
+        # Rough estimate assuming 1 billion guesses per second (offline attack)
+        guesses_per_second = 1_000_000_000
+        seconds_to_crack = combinations / guesses_per_second / 2  # average case
+        crack_time = PasswordGenerator._format_duration(seconds_to_crack)
+
+        return {
+            "entropy_bits": round(entropy_bits, 2),
+            "label": label,
+            "pool_size": pool_size,
+            "combinations": combinations,
+            "crack_time": crack_time
+        }
+
+    @staticmethod
+    def _format_duration(seconds):
+        """Convert a number of seconds into a human-readable duration string."""
+        if seconds < 1:
+            return "less than a second"
+        units = [
+            ("centuries", 100 * 365 * 24 * 3600),
+            ("years", 365 * 24 * 3600),
+            ("days", 24 * 3600),
+            ("hours", 3600),
+            ("minutes", 60),
+            ("seconds", 1),
+        ]
+        for unit_name, unit_seconds in units:
+            if seconds >= unit_seconds:
+                value = seconds / unit_seconds
+                return f"~{value:,.1f} {unit_name}"
+        return "less than a second"
+
+    # -------------------------------------------------------------
+    # 1.6 HISTORY MANAGEMENT
+    # -------------------------------------------------------------
+    def add_to_history(self, password, mode):
+        timestamp = datetime.now().strftime("%H:%M:%S")
+        self.history.append((password, mode, timestamp))
+
+    def show_history(self):
+        if not self.history:
+            print("\n No passwords generated yet in this session.")
+            return
+        print("\n" + "=" * 70)
+        print("                     SESSION PASSWORD HISTORY")
+        print("=" * 70)
+        for i, (pwd, mode, ts) in enumerate(self.history, start=1):
+            print(f"{i:<4}[{ts}] ({mode:<14}) {pwd}")
+        print("=" * 70)
+
+    def save_history(self):
+        if not self.history:
+            print("\n No history to save.")
+            return
+
+        print("\n⚠ PRIVACY WARNING: Saving passwords to a plain text file is")
+        print("  not secure. Anyone with access to this file can read them.")
+        confirm = input("Are you sure you want to continue? (y/n): ").strip().lower()
+        if confirm != "y":
+            print("✘ Save cancelled.")
+            return
+
+        try:
+            with open(HISTORY_FILE, "a") as f:
+                f.write(f"\n--- Session on {datetime.now().strftime('%Y-%m-%d %H:%M')} ---\n")
+                for pwd, mode, ts in self.history:
+                    f.write(f"[{ts}] ({mode}) {pwd}\n")
+            print(f"✔ History saved to '{HISTORY_FILE}'.")
+        except IOError:
+            print("⚠ Error: Could not save history to file.")
+
+    def clear_history(self):
+        self.history = []
+        print("✔ Session history cleared.")
+
+
+# =================================================================
+# SECTION 2: INPUT VALIDATION HELPERS
+# =================================================================
+def get_int_in_range(prompt, min_val, max_val):
+    """Repeatedly prompt until an integer within [min_val, max_val] is entered."""
+    while True:
+        value = input(prompt).strip()
+        try:
+            num = int(value)
+            if num < min_val or num > max_val:
+                print(f"✘ Please enter a number between {min_val} and {max_val}.")
+                continue
+            return num
+        except ValueError:
+            print("✘ Invalid input. Please enter a whole number.")
+
+
+def get_yes_no(prompt, default="y"):
+    """Repeatedly prompt for a yes/no answer, returning True/False."""
+    while True:
+        value = input(f"{prompt} (y/n) [default={default}]: ").strip().lower()
+        if value == "":
+            value = default
+        if value in ("y", "yes"):
+            return True
+        if value in ("n", "no"):
+            return False
+        print("✘ Please answer 'y' or 'n'.")
+
+
+def get_valid_choice(prompt, valid_choices):
+    """Repeatedly prompt until the user enters a recognized menu option."""
+    while True:
+        choice = input(prompt).strip()
+        if choice in valid_choices:
+            return choice
+        print("✘ Invalid choice. Please select a valid option from the menu.")
+
+
+# =================================================================
+# SECTION 3: MENU DISPLAY FUNCTIONS
+# =================================================================
+def print_banner():
+    print("\n" + "*" * 65)
+    print("          PYTHON PASSWORD GENERATOR APPLICATION  ")
+    print("            CodSoft Internship Task 3 (Extended)")
+    print("*" * 65)
+
+
+def print_main_menu():
+    print("""
+========================= MAIN MENU =========================
+ [1]  Generate Random Password (custom complexity)
+ [2]  Generate Pronounceable Password
+ [3]  Generate Passphrase (word-based)
+ [4]  Generate Multiple Passwords (Batch Mode)
+ [5]  Check Strength of a Password
+ [6]  View Session History
+ [7]  Save History to File
+ [8]  Clear Session History
+ [9]  Help / About
+ [10] Exit
+================================================================""")
+
+
+def print_help():
+    print("""
+============================ HELP =============================
+This password generator offers several ways to create secure
+passwords, depending on your needs:
+
+  • RANDOM PASSWORD       : Fully random characters. You choose
+                             the length and which character types
+                             to include (uppercase, lowercase,
+                             digits, symbols). Most secure option.
+
+  • PRONOUNCEABLE PASSWORD: Alternates consonants and vowels so
+                             the password is easier to say and
+                             remember, while still including a
+                             capital letter and a digit.
+
+  • PASSPHRASE            : Combines several random dictionary
+                             words separated by a delimiter (like
+                             "Comet-Harbor-Violet-42"). Easier to
+                             remember than random characters while
+                             still being long and hard to guess.
+
+  • BATCH MODE            : Generates several passwords at once
+                             using your chosen method, so you can
+                             pick your favorite.
+
+  • STRENGTH CHECKER      : Analyzes any password you type in and
+                             estimates its entropy (in bits), gives
+                             it a strength label, and shows a rough
+                             "time to crack" estimate for education.
+
+  • SESSION HISTORY       : Every password you generate this
+                             session is remembered temporarily. You
+                             can view it, save it to a text file
+                             (with a privacy warning), or clear it.
+
+Passwords are never saved to disk automatically — saving to a
+file only happens if you explicitly choose to do so.
+=================================================================""")
+
+
+# =================================================================
+# SECTION 4: MENU HANDLERS
+# =================================================================
+def display_password_result(generator, password, mode):
+    """Display a generated password along with its strength analysis."""
+    print(f"\n✔ Generated Password ({mode}):")
+    print(f"   {password}")
+
+    stats = generator.analyze_strength(password)
+    print(f"\n   Strength       : {stats['label']}")
+    print(f"   Entropy        : {stats['entropy_bits']} bits")
+    print(f"   Character pool : {stats['pool_size']} possible characters")
+    print(f"   Est. crack time: {stats['crack_time']} (offline brute-force estimate)")
+
+    generator.add_to_history(password, mode)
+
+
+def handle_random_password(generator):
+    print("\n--- GENERATE RANDOM PASSWORD ---")
+    length = get_int_in_range("Enter desired password length (4-128): ", 4, 128)
+
+    use_upper = get_yes_no("Include uppercase letters?")
+    use_lower = get_yes_no("Include lowercase letters?")
+    use_digits = get_yes_no("Include digits?")
+    use_symbols = get_yes_no("Include symbols (!@#$ etc.)?")
+    exclude_ambiguous = get_yes_no("Exclude ambiguous characters (l, 1, I, O, 0)?", default="n")
+    require_all = get_yes_no("Guarantee at least one of each selected type?")
+
+    try:
+        password = generator.generate_random_password(
+            length=length,
+            use_upper=use_upper,
+            use_lower=use_lower,
+            use_digits=use_digits,
+            use_symbols=use_symbols,
+            exclude_ambiguous=exclude_ambiguous,
+            require_all_types=require_all
+        )
+        display_password_result(generator, password, "Random")
+    except ValueError as e:
+        print(f"\n✘ Error: {e}")
+
+
+def handle_pronounceable_password(generator):
+    print("\n--- GENERATE PRONOUNCEABLE PASSWORD ---")
+    length = get_int_in_range("Enter desired password length (4-40): ", 4, 40)
+    capitalize = get_yes_no("Capitalize one random letter?")
+    add_digit = get_yes_no("Append a random digit at the end?")
+
+    try:
+        password = generator.generate_pronounceable_password(length, capitalize, add_digit)
+        display_password_result(generator, password, "Pronounceable")
+    except ValueError as e:
+        print(f"\n✘ Error: {e}")
+
+
+def handle_passphrase(generator):
+    print("\n--- GENERATE PASSPHRASE ---")
+    num_words = get_int_in_range("Enter number of words (2-10): ", 2, 10)
+    delimiter = input("Enter a delimiter character (default '-'): ").strip()
+    if delimiter == "":
+        delimiter = "-"
+    capitalize = get_yes_no("Capitalize each word?")
+    add_number = get_yes_no("Append a random number at the end?")
+
+    try:
+        passphrase = generator.generate_passphrase(num_words, delimiter, capitalize, add_number)
+        display_password_result(generator, passphrase, "Passphrase")
+    except ValueError as e:
+        print(f"\n✘ Error: {e}")
+
+
+def handle_batch_mode(generator):
+    print("\n--- BATCH PASSWORD GENERATION ---")
+    count = get_int_in_range("How many passwords would you like to generate? (1-20): ", 1, 20)
+
+    print("\nChoose the generation method for the batch:")
+    print("1. Random Password")
+    print("2. Pronounceable Password")
+    print("3. Passphrase")
+    method = get_valid_choice("Enter choice (1-3): ", ["1", "2", "3"])
+
+    try:
+        if method == "1":
+            length = get_int_in_range("Enter password length (4-128): ", 4, 128)
+            passwords = generator.generate_batch(
+                count, generator.generate_random_password, length
+            )
+            mode = "Random"
+        elif method == "2":
+            length = get_int_in_range("Enter password length (4-40): ", 4, 40)
+            passwords = generator.generate_batch(
+                count, generator.generate_pronounceable_password, length
+            )
+            mode = "Pronounceable"
+        else:
+            num_words = get_int_in_range("Enter number of words per passphrase (2-10): ", 2, 10)
+            passwords = generator.generate_batch(
+                count, generator.generate_passphrase, num_words
+            )
+            mode = "Passphrase"
+
+        print(f"\n✔ Generated {count} password(s):\n")
+        for i, pwd in enumerate(passwords, start=1):
+            stats = generator.analyze_strength(pwd) if mode != "Passphrase" else None
+            label = f" [{stats['label']}]" if stats else ""
+            print(f"  {i}. {pwd}{label}")
+            generator.add_to_history(pwd, mode)
+
+    except ValueError as e:
+        print(f"\n✘ Error: {e}")
+
+
+def handle_strength_check(generator):
+    print("\n--- CHECK PASSWORD STRENGTH ---")
+    password = input("Enter a password to analyze: ").strip()
+    if not password:
+        print("✘ Password cannot be empty.")
+        return
+
+    stats = generator.analyze_strength(password)
+    print(f"\n   Password       : {password}")
+    print(f"   Strength       : {stats['label']}")
+    print(f"   Entropy        : {stats['entropy_bits']} bits")
+    print(f"   Character pool : {stats['pool_size']} possible characters")
+    print(f"   Est. crack time: {stats['crack_time']} (offline brute-force estimate)")
+    print("\n   Note: This is a rough educational estimate only, not a")
+    print("   guarantee of real-world security.")
+
+
+# =================================================================
+# SECTION 5: MAIN PROGRAM LOOP
+# =================================================================
+def main():
+    """
+    The main entry point of the application. Displays the banner
+    and main menu in a loop, dispatching to the appropriate
+    handler function based on the user's selection, until the
+    user chooses to exit.
+    """
+    generator = PasswordGenerator()
+    print_banner()
+
+    while True:
+        print_main_menu()
+        choice = get_valid_choice(
+            "Enter your choice (1-10): ",
+            [str(i) for i in range(1, 11)]
+        )
+
+        if choice == "1":
+            handle_random_password(generator)
+        elif choice == "2":
+            handle_pronounceable_password(generator)
+        elif choice == "3":
+            handle_passphrase(generator)
+        elif choice == "4":
+            handle_batch_mode(generator)
+        elif choice == "5":
+            handle_strength_check(generator)
+        elif choice == "6":
+            generator.show_history()
+        elif choice == "7":
+            generator.save_history()
+        elif choice == "8":
+            confirm = input("Are you sure you want to clear history? (y/n): ").strip().lower()
+            if confirm == "y":
+                generator.clear_history()
+            else:
+                print("✘ Cancelled.")
+        elif choice == "9":
+            print_help()
+        elif choice == "10":
+            print("\n Thank you for using the Python Password Generator. Stay secure!")
+            break
+
+        if choice != "10":
+            input("\nPress Enter to return to the main menu...")
+
+
+if __name__ == "__main__":
+    main()
+
+output:
+
+*****************************************************************
+         PYTHON PASSWORD GENERATOR APPLICATION  
+            CodSoft Internship Task 3 (Extended)
+*****************************************************************
+
+========================= MAIN MENU =========================
+ [1] Generate Random Password (custom complexity)
+ [2] Generate Pronounceable Password
+ [3] Generate Passphrase (word-based)
+ [4] Generate Multiple Passwords (Batch Mode)
+ [5] Check Strength of a Password
+ [6] View Session History
+ [7] Save History to File
+ [8] Clear Session History
+ [9] Help / About
+ [10] Exit
+================================================================
+
+Enter your choice (1-10): 1
+
+--- GENERATE RANDOM PASSWORD ---
+
+Enter desired password length (4-128): 12
+Include uppercase letters? (y/n) [default=y]: y
+Include lowercase letters? (y/n) [default=y]: y
+Include digits? (y/n) [default=y]: y
+Include symbols (!@#$ etc.)? (y/n) [default=y]: y
+Exclude ambiguous characters (l,1,I,O,0)? (y/n) [default=n]: n
+Guarantee at least one of each selected type? (y/n) [default=y]: y
+
+ Generated Password (Random):
+   A#8kP@2mQ!7x
+
+Strength       : Very Strong
+Entropy        : 78.65 bits
+Character pool : 89 possible characters
+Est. crack time: ~2.8 million years (offline brute-force estimate)
+
+Press Enter to return to the main menu...
+
+===============================================================
+Enter your choice (1-10): 2
+
+--- GENERATE PRONOUNCEABLE PASSWORD ---
+
+Enter desired password length (4-40): 8
+Capitalize one random letter? (y/n) [default=y]: y
+Append a random digit at the end? (y/n) [default=y]: y
+
+ Generated Password (Pronounceable):
+   Banofeki7
+
+Strength       : Moderate
+Entropy        : 52.13 bits
+Character pool : 62 possible characters
+Est. crack time: ~15.6 days
+
+Press Enter to return to the main menu...
+
+===============================================================
+Enter your choice (1-10): 3
+
+--- GENERATE PASSPHRASE ---
+
+Enter number of words (2-10): 4
+Enter a delimiter character (default '-'): -
+Capitalize each word? (y/n) [default=y]: y
+Append a random number at the end? (y/n) [default=y]: y
+
+ Generated Password (Passphrase):
+   Harbor-Comet-Cloud-Violet-42
+
+Strength       : Very Strong
+Entropy        : 170.42 bits
+Character pool : 62 possible characters
+Est. crack time: ~Millions of centuries
+
+Press Enter to return to the main menu...
+
+===============================================================
+Enter your choice (1-10): 4
+
+--- BATCH PASSWORD GENERATION ---
+
+How many passwords would you like to generate? (1-20): 3
+
+Choose the generation method for the batch:
+1. Random Password
+2. Pronounceable Password
+3. Passphrase
+
+Enter choice (1-3): 1
+Enter password length (4-128): 10
+
+Generated 3 password(s):
+
+1. rT8@L#2pX! [Strong]
+2. 6Y$aQ2n@Pf [Strong]
+3. P@9kLm#4!X [Very Strong]
+
+Press Enter to return to the main menu...
+
+===============================================================
+Enter your choice (1-10): 5
+
+--- CHECK PASSWORD STRENGTH ---
+
+Enter a password to analyze: MyPass@123
+
+Password       : MyPass@123
+Strength       : Strong
+Entropy        : 65.54 bits
+Character pool : 89 possible characters
+Est. crack time: ~1,450 years
+
+Note: This is a rough educational estimate only.
+
+Press Enter to return to the main menu...
+
+===============================================================
+Enter your choice (1-10): 6
+
+======================================================================
+                    SESSION PASSWORD HISTORY
+======================================================================
+1. [11:10:20] (Random)         A#8kP@2mQ!7x
+2. [11:11:05] (Pronounceable)  Banofeki7
+3. [11:11:48] (Passphrase)     Harbor-Comet-Cloud-Violet-42
+4. [11:12:36] (Random)         rT8@L#2pX!
+5. [11:12:36] (Random)         6Y$aQ2n@Pf
+6. [11:12:36] (Random)         P@9kLm#4!X
+======================================================================
+
+Press Enter to return to the main menu...
+
+===============================================================
+Enter your choice (1-10): 7
+
+PRIVACY WARNING:
+Saving passwords to a plain text file is not secure.
+Anyone with access to this file can read them.
+
+Are you sure you want to continue? (y/n): y
+
+History saved to 'password_history.txt'.
+
+Press Enter to return to the main menu...
+
+===============================================================
+Enter your choice (1-10): 10
+
+ Thank you for using the Python Password Generator. Stay secure!

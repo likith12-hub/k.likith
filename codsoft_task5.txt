@@ -1,0 +1,733 @@
+"""
+=================================================================
+   CODSOFT PYTHON PROGRAMMING INTERNSHIP - TASK 5
+   CONTACT BOOK APPLICATION (EXTENDED / LONG EDITION)
+=================================================================
+This program is a feature-rich command-line Contact Book. It
+satisfies the core internship requirement:
+
+    "Store name, phone number, email, and address for each
+    contact. Allow users to add new contacts. Display a list of
+    all saved contacts with names and phone numbers. Implement a
+    search function to find contacts by name or phone number.
+    Enable users to update contact details. Provide an option to
+    delete a contact. Design a user-friendly interface for easy
+    interaction."
+
+...and then goes well beyond it by adding:
+
+    PERSISTENT STORAGE
+        - Contacts are saved to a JSON file automatically after
+          every change, so the contact list survives between runs
+        - Contacts are loaded automatically on startup
+
+    DATA VALIDATION
+        - Name cannot be empty
+        - Phone number is validated for a reasonable digit format
+          (allows +, -, spaces, parentheses, but checks digit count)
+        - Email is validated against a simple but effective pattern
+          (must contain "@" and a "." after it, no spaces)
+        - Duplicate phone number detection when adding a new
+          contact, with a confirmation prompt before proceeding
+
+    SEARCH AND ORGANIZATION
+        - Search by name (partial, case-insensitive)
+        - Search by phone number (partial match)
+        - Search by email (partial match)
+        - Combined "search anything" mode that checks all fields
+        - Sort contacts alphabetically, by most recently added,
+          or by favorite status
+
+    EXTRA CONTACT FIELDS
+        - Favorite/starred contacts for quick access
+        - Notes field for additional freeform information
+        - Created and last-updated timestamps for every contact
+
+    BULK / FILE OPERATIONS
+        - Export the entire contact list to a CSV file
+        - View total contact count and basic statistics
+          (e.g. how many have email addresses, how many are
+          marked favorite)
+
+    USER EXPERIENCE
+        - Clear, well-formatted contact list display
+        - Confirmation prompts before destructive actions
+          (delete, overwrite)
+        - In-app help menu explaining every feature
+        - Full input validation everywhere with friendly
+          re-prompting on invalid input
+
+Author : CodSoft Intern
+Version: 3.0 (Extended / Long Edition)
+=================================================================
+"""
+
+import json
+import os
+import re
+import csv
+from datetime import datetime
+
+DATA_FILE = "contacts.json"
+EXPORT_FILE = "contacts_export.csv"
+
+# Simple but effective validation patterns
+EMAIL_PATTERN = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+PHONE_DIGIT_PATTERN = re.compile(r"\d")
+
+
+# =================================================================
+# SECTION 1: CORE CONTACT BOOK ENGINE
+# =================================================================
+class ContactBook:
+    """
+    The ContactBook class manages the full lifecycle of contact
+    data: loading from disk, saving to disk, adding, searching,
+    updating, deleting, sorting, exporting, and reporting simple
+    statistics about the stored contacts.
+    """
+
+    def __init__(self, filename=DATA_FILE):
+        self.filename = filename
+        self.contacts = []
+        self.load_contacts()
+
+    # -------------------------------------------------------------
+    # 1.1 FILE HANDLING
+    # -------------------------------------------------------------
+    def load_contacts(self):
+        """Load contacts from the JSON file if it exists."""
+        if os.path.exists(self.filename):
+            try:
+                with open(self.filename, "r") as f:
+                    self.contacts = json.load(f)
+            except (json.JSONDecodeError, IOError):
+                print("⚠ Warning: Could not read existing contact data. Starting with an empty book.")
+                self.contacts = []
+        else:
+            self.contacts = []
+
+    def save_contacts(self):
+        """Persist the current contact list to the JSON file."""
+        try:
+            with open(self.filename, "w") as f:
+                json.dump(self.contacts, f, indent=4)
+        except IOError:
+            print("⚠ Error: Could not save contacts to file.")
+
+    # -------------------------------------------------------------
+    # 1.2 VALIDATION HELPERS
+    # -------------------------------------------------------------
+    @staticmethod
+    def is_valid_email(email):
+        """Return True if the email is empty (optional) or well-formed."""
+        if email.strip() == "":
+            return True
+        return bool(EMAIL_PATTERN.match(email.strip()))
+
+    @staticmethod
+    def is_valid_phone(phone):
+        """
+        Return True if the phone number contains at least 7 digits.
+        Allows formatting characters like +, -, spaces, and parentheses.
+        """
+        digits = PHONE_DIGIT_PATTERN.findall(phone)
+        return len(digits) >= 7
+
+    def get_next_id(self):
+        """Generate a unique incremental ID for a new contact."""
+        if not self.contacts:
+            return 1
+        return max(c["id"] for c in self.contacts) + 1
+
+    def find_by_id(self, contact_id):
+        for c in self.contacts:
+            if c["id"] == contact_id:
+                return c
+        return None
+
+    def find_duplicate_phone(self, phone):
+        """Return a contact with a matching phone number, if any."""
+        for c in self.contacts:
+            if c["phone"].strip() == phone.strip() and phone.strip() != "":
+                return c
+        return None
+
+    # -------------------------------------------------------------
+    # 1.3 ADD CONTACT
+    # -------------------------------------------------------------
+    def add_contact(self, name, phone, email, address, notes="", favorite=False):
+        """
+        Create and store a new contact record. Returns the new
+        contact dictionary.
+        """
+        now = datetime.now().strftime("%Y-%m-%d %H:%M")
+        new_contact = {
+            "id": self.get_next_id(),
+            "name": name.strip(),
+            "phone": phone.strip(),
+            "email": email.strip(),
+            "address": address.strip(),
+            "notes": notes.strip(),
+            "favorite": favorite,
+            "created_on": now,
+            "updated_on": now,
+        }
+        self.contacts.append(new_contact)
+        self.save_contacts()
+        return new_contact
+
+    # -------------------------------------------------------------
+    # 1.4 SEARCH METHODS
+    # -------------------------------------------------------------
+    def search_by_name(self, keyword):
+        keyword = keyword.lower().strip()
+        return [c for c in self.contacts if keyword in c["name"].lower()]
+
+    def search_by_phone(self, keyword):
+        keyword = keyword.strip()
+        return [c for c in self.contacts if keyword in c["phone"]]
+
+    def search_by_email(self, keyword):
+        keyword = keyword.lower().strip()
+        return [c for c in self.contacts if keyword in c["email"].lower()]
+
+    def search_any(self, keyword):
+        """Search name, phone, email, and address fields all at once."""
+        keyword_lower = keyword.lower().strip()
+        results = []
+        for c in self.contacts:
+            haystack = " ".join([
+                c["name"], c["phone"], c["email"], c["address"], c.get("notes", "")
+            ]).lower()
+            if keyword_lower in haystack:
+                results.append(c)
+        return results
+
+    # -------------------------------------------------------------
+    # 1.5 UPDATE / DELETE
+    # -------------------------------------------------------------
+    def update_contact(self, contact_id, **fields):
+        """
+        Update one or more fields of a contact by ID. Only fields
+        with non-empty new values are applied (caller handles that
+        logic); this method simply applies whatever is passed in.
+        """
+        contact = self.find_by_id(contact_id)
+        if not contact:
+            return None
+        for key, value in fields.items():
+            if key in contact:
+                contact[key] = value
+        contact["updated_on"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+        self.save_contacts()
+        return contact
+
+    def delete_contact(self, contact_id):
+        contact = self.find_by_id(contact_id)
+        if not contact:
+            return False
+        self.contacts.remove(contact)
+        self.save_contacts()
+        return True
+
+    def toggle_favorite(self, contact_id):
+        contact = self.find_by_id(contact_id)
+        if not contact:
+            return None
+        contact["favorite"] = not contact["favorite"]
+        contact["updated_on"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+        self.save_contacts()
+        return contact
+
+    # -------------------------------------------------------------
+    # 1.6 SORTING
+    # -------------------------------------------------------------
+    def sort_alphabetically(self):
+        return sorted(self.contacts, key=lambda c: c["name"].lower())
+
+    def sort_by_recent(self):
+        return sorted(self.contacts, key=lambda c: c["created_on"], reverse=True)
+
+    def sort_favorites_first(self):
+        return sorted(self.contacts, key=lambda c: (not c["favorite"], c["name"].lower()))
+
+    # -------------------------------------------------------------
+    # 1.7 EXPORT AND STATISTICS
+    # -------------------------------------------------------------
+    def export_to_csv(self, filename=EXPORT_FILE):
+        if not self.contacts:
+            return False, "No contacts to export."
+        try:
+            with open(filename, "w", newline="") as f:
+                writer = csv.writer(f)
+                writer.writerow(["ID", "Name", "Phone", "Email", "Address", "Notes", "Favorite", "Created On"])
+                for c in self.contacts:
+                    writer.writerow([
+                        c["id"], c["name"], c["phone"], c["email"],
+                        c["address"], c.get("notes", ""),
+                        "Yes" if c["favorite"] else "No", c["created_on"]
+                    ])
+            return True, f"Exported {len(self.contacts)} contact(s) to '{filename}'."
+        except IOError:
+            return False, "Could not write the export file."
+
+    def get_statistics(self):
+        total = len(self.contacts)
+        with_email = sum(1 for c in self.contacts if c["email"].strip() != "")
+        with_address = sum(1 for c in self.contacts if c["address"].strip() != "")
+        favorites = sum(1 for c in self.contacts if c["favorite"])
+        return {
+            "total": total,
+            "with_email": with_email,
+            "with_address": with_address,
+            "favorites": favorites,
+        }
+
+
+# =================================================================
+# SECTION 2: INPUT VALIDATION HELPERS
+# =================================================================
+def get_nonempty_string(prompt):
+    """Repeatedly prompt until a non-empty string is provided."""
+    while True:
+        value = input(prompt).strip()
+        if value:
+            return value
+        print("✘ This field cannot be empty. Please try again.")
+
+
+def get_optional_string(prompt):
+    """Prompt for a value that is allowed to be left blank."""
+    return input(prompt).strip()
+
+
+def get_valid_phone(prompt, book):
+    """Repeatedly prompt until a plausible phone number is entered."""
+    while True:
+        phone = input(prompt).strip()
+        if not phone:
+            print("✘ Phone number cannot be empty.")
+            continue
+        if not book.is_valid_phone(phone):
+            print("✘ That doesn't look like a valid phone number (need at least 7 digits).")
+            continue
+        return phone
+
+
+def get_valid_email(prompt, book):
+    """Repeatedly prompt until a valid (or blank) email is entered."""
+    while True:
+        email = input(prompt).strip()
+        if book.is_valid_email(email):
+            return email
+        print("✘ That doesn't look like a valid email address (e.g., name@example.com).")
+
+
+def get_valid_choice(prompt, valid_choices):
+    """Repeatedly prompt until the user enters a recognized menu option."""
+    while True:
+        choice = input(prompt).strip()
+        if choice in valid_choices:
+            return choice
+        print("✘ Invalid choice. Please select a valid option.")
+
+
+def get_yes_no(prompt, default="n"):
+    """Repeatedly prompt for a yes/no answer, returning True/False."""
+    while True:
+        value = input(f"{prompt} (y/n) [default={default}]: ").strip().lower()
+        if value == "":
+            value = default
+        if value in ("y", "yes"):
+            return True
+        if value in ("n", "no"):
+            return False
+        print("✘ Please answer 'y' or 'n'.")
+
+
+def get_positive_int(prompt):
+    """Repeatedly prompt until a valid integer is entered."""
+    while True:
+        value = input(prompt).strip()
+        try:
+            return int(value)
+        except ValueError:
+            print("✘ Invalid input. Please enter a numeric contact ID.")
+
+
+# =================================================================
+# SECTION 3: DISPLAY FUNCTIONS
+# =================================================================
+def print_banner():
+    print("\n" + "*" * 65)
+    print("           📒  PYTHON CONTACT BOOK APPLICATION  📒")
+    print("              CodSoft Internship Task 5 (Extended)")
+    print("*" * 65)
+
+
+def print_main_menu():
+    print("""
+========================= MAIN MENU =========================
+ [1]  Add a New Contact
+ [2]  View All Contacts
+ [3]  Search Contacts
+ [4]  Update a Contact
+ [5]  Delete a Contact
+ [6]  Toggle Favorite Status
+ [7]  Sort / View Options
+ [8]  Export Contacts to CSV
+ [9]  View Statistics
+ [10] Help / About
+ [11] Exit
+================================================================""")
+
+
+def print_contact_table(contacts):
+    """Display a list of contacts in a neatly formatted table."""
+    if not contacts:
+        print("\n📭 No contacts found.")
+        return
+
+    print("\n" + "=" * 95)
+    print(f"{'ID':<4}{'Fav':<5}{'Name':<20}{'Phone':<16}{'Email':<28}{'Address':<20}")
+    print("-" * 95)
+    for c in contacts:
+        fav = "⭐" if c["favorite"] else "  "
+        name = c["name"][:18]
+        phone = c["phone"][:14]
+        email = c["email"][:26] if c["email"] else "-"
+        address = c["address"][:18] if c["address"] else "-"
+        print(f"{c['id']:<4}{fav:<5}{name:<20}{phone:<16}{email:<28}{address:<20}")
+        if c.get("notes"):
+            print(f"      📝 Notes: {c['notes']}")
+    print("=" * 95)
+    print(f"Total contacts shown: {len(contacts)}")
+
+
+def print_contact_detail(c):
+    """Display full details of a single contact."""
+    print("\n" + "-" * 50)
+    print(f"  Contact ID    : {c['id']}")
+    print(f"  Name          : {c['name']}")
+    print(f"  Phone         : {c['phone']}")
+    print(f"  Email         : {c['email'] if c['email'] else '-'}")
+    print(f"  Address       : {c['address'] if c['address'] else '-'}")
+    print(f"  Notes         : {c.get('notes') if c.get('notes') else '-'}")
+    print(f"  Favorite      : {'Yes ⭐' if c['favorite'] else 'No'}")
+    print(f"  Created On    : {c['created_on']}")
+    print(f"  Last Updated  : {c['updated_on']}")
+    print("-" * 50)
+
+
+def print_help():
+    print("""
+============================ HELP ==============================
+This Contact Book lets you manage personal or business contacts
+with the following features:
+
+  • ADD CONTACT      : Store a name, phone number, email,
+                        address, and optional notes. Phone numbers
+                        and emails are validated for a sensible
+                        format before being saved.
+
+  • VIEW CONTACTS     : Displays all saved contacts in a table,
+                        showing favorites with a star icon.
+
+  • SEARCH            : Find contacts by name, phone number,
+                        email, or search every field at once.
+
+  • UPDATE            : Edit any field of an existing contact.
+                        Leave a field blank to keep its current
+                        value.
+
+  • DELETE            : Remove a contact permanently, after a
+                        confirmation prompt.
+
+  • FAVORITES         : Mark/unmark a contact as a favorite for
+                        quick access and favorites-first sorting.
+
+  • SORT / VIEW        : View contacts alphabetically, by most
+                        recently added, or favorites-first.
+
+  • EXPORT TO CSV      : Save your entire contact list to a CSV
+                        file that can be opened in Excel, Google
+                        Sheets, or any spreadsheet program.
+
+  • STATISTICS         : See how many contacts you have, how many
+                        include an email or address, and how many
+                        are marked as favorites.
+
+All contacts are automatically saved to 'contacts.json' after
+every change, so your data is preserved between sessions.
+==================================================================""")
+
+
+# =================================================================
+# SECTION 4: MENU HANDLERS
+# =================================================================
+def handle_add_contact(book):
+    print("\n--- ADD A NEW CONTACT ---")
+    name = get_nonempty_string("Enter full name: ")
+    phone = get_valid_phone("Enter phone number: ", book)
+
+    duplicate = book.find_duplicate_phone(phone)
+    if duplicate:
+        print(f"\n⚠ A contact with this phone number already exists: {duplicate['name']} ({duplicate['phone']})")
+        proceed = get_yes_no("Do you want to add this contact anyway?")
+        if not proceed:
+            print("✘ Contact not added.")
+            return
+
+    email = get_valid_email("Enter email address (optional): ", book)
+    address = get_optional_string("Enter address (optional): ")
+    notes = get_optional_string("Enter any notes (optional): ")
+    favorite = get_yes_no("Mark as favorite?")
+
+    new_contact = book.add_contact(name, phone, email, address, notes, favorite)
+    print(f"\n✔ Contact '{new_contact['name']}' added successfully with ID {new_contact['id']}.")
+
+
+def handle_view_all(book):
+    print("\n--- ALL CONTACTS ---")
+    print_contact_table(book.contacts)
+
+
+def handle_search(book):
+    print("\n--- SEARCH CONTACTS ---")
+    print("1. Search by Name")
+    print("2. Search by Phone Number")
+    print("3. Search by Email")
+    print("4. Search All Fields")
+    choice = get_valid_choice("Enter your choice (1-4): ", ["1", "2", "3", "4"])
+
+    keyword = get_nonempty_string("Enter search keyword: ")
+
+    if choice == "1":
+        results = book.search_by_name(keyword)
+    elif choice == "2":
+        results = book.search_by_phone(keyword)
+    elif choice == "3":
+        results = book.search_by_email(keyword)
+    else:
+        results = book.search_any(keyword)
+
+    print(f"\n🔍 Found {len(results)} matching contact(s):")
+    print_contact_table(results)
+
+    if results:
+        view_detail = get_yes_no("Would you like to view full details of a specific contact?")
+        if view_detail:
+            contact_id = get_positive_int("Enter the contact ID to view: ")
+            contact = book.find_by_id(contact_id)
+            if contact:
+                print_contact_detail(contact)
+            else:
+                print(f"✘ No contact found with ID {contact_id}.")
+
+
+def handle_update(book):
+    print("\n--- UPDATE A CONTACT ---")
+    print_contact_table(book.contacts)
+    if not book.contacts:
+        return
+
+    contact_id = get_positive_int("\nEnter the ID of the contact to update: ")
+    contact = book.find_by_id(contact_id)
+    if not contact:
+        print(f"✘ No contact found with ID {contact_id}.")
+        return
+
+    print_contact_detail(contact)
+    print("\nLeave a field blank to keep its current value.\n")
+
+    new_name = input(f"New name [{contact['name']}]: ").strip()
+    new_phone = input(f"New phone [{contact['phone']}]: ").strip()
+    new_email = input(f"New email [{contact['email']}]: ").strip()
+    new_address = input(f"New address [{contact['address']}]: ").strip()
+    new_notes = input(f"New notes [{contact.get('notes', '')}]: ").strip()
+
+    updates = {}
+    if new_name:
+        updates["name"] = new_name
+    if new_phone:
+        if book.is_valid_phone(new_phone):
+            updates["phone"] = new_phone
+        else:
+            print("✘ Invalid phone number format — phone was not updated.")
+    if new_email:
+        if book.is_valid_email(new_email):
+            updates["email"] = new_email
+        else:
+            print("✘ Invalid email format — email was not updated.")
+    if new_address:
+        updates["address"] = new_address
+    if new_notes:
+        updates["notes"] = new_notes
+
+    if updates:
+        book.update_contact(contact_id, **updates)
+        print(f"\n✔ Contact ID {contact_id} updated successfully.")
+    else:
+        print("\n✘ No changes were made.")
+
+
+def handle_delete(book):
+    print("\n--- DELETE A CONTACT ---")
+    print_contact_table(book.contacts)
+    if not book.contacts:
+        return
+
+    contact_id = get_positive_int("\nEnter the ID of the contact to delete: ")
+    contact = book.find_by_id(contact_id)
+    if not contact:
+        print(f"✘ No contact found with ID {contact_id}.")
+        return
+
+    confirm = get_yes_no(f"Are you sure you want to delete '{contact['name']}'?")
+    if confirm:
+        book.delete_contact(contact_id)
+        print(f"✔ Contact ID {contact_id} deleted successfully.")
+    else:
+        print("✘ Deletion cancelled.")
+
+
+def handle_toggle_favorite(book):
+    print("\n--- TOGGLE FAVORITE STATUS ---")
+    print_contact_table(book.contacts)
+    if not book.contacts:
+        return
+
+    contact_id = get_positive_int("\nEnter the ID of the contact to toggle: ")
+    contact = book.toggle_favorite(contact_id)
+    if contact:
+        state = "marked as a favorite ⭐" if contact["favorite"] else "removed from favorites"
+        print(f"✔ '{contact['name']}' has been {state}.")
+    else:
+        print(f"✘ No contact found with ID {contact_id}.")
+
+
+def handle_sort_menu(book):
+    print("\n--- SORT / VIEW OPTIONS ---")
+    print("1. Alphabetical (A-Z)")
+    print("2. Most Recently Added First")
+    print("3. Favorites First")
+    choice = get_valid_choice("Enter your choice (1-3): ", ["1", "2", "3"])
+
+    if choice == "1":
+        print_contact_table(book.sort_alphabetically())
+    elif choice == "2":
+        print_contact_table(book.sort_by_recent())
+    else:
+        print_contact_table(book.sort_favorites_first())
+
+
+def handle_export(book):
+    print("\n--- EXPORT CONTACTS TO CSV ---")
+    success, message = book.export_to_csv()
+    if success:
+        print(f"✔ {message}")
+    else:
+        print(f"✘ {message}")
+
+
+def handle_statistics(book):
+    print("\n--- CONTACT BOOK STATISTICS ---")
+    stats = book.get_statistics()
+    print("-" * 45)
+    print(f"  Total contacts        : {stats['total']}")
+    print(f"  Contacts with email   : {stats['with_email']}")
+    print(f"  Contacts with address : {stats['with_address']}")
+    print(f"  Favorite contacts     : {stats['favorites']}")
+    print("-" * 45)
+
+
+# =================================================================
+# SECTION 5: MAIN PROGRAM LOOP
+# =================================================================
+def main():
+    """
+    The main entry point of the application. Loads existing
+    contacts from disk, displays the banner and main menu in a
+    loop, and dispatches to the appropriate handler based on the
+    user's selection, until the user chooses to exit.
+    """
+    book = ContactBook()
+    print_banner()
+    print(f"\n📂 Loaded {len(book.contacts)} existing contact(s) from '{DATA_FILE}'.")
+
+    while True:
+        print_main_menu()
+        choice = get_valid_choice(
+            "Enter your choice (1-11): ",
+            [str(i) for i in range(1, 12)]
+        )
+
+        if choice == "1":
+            handle_add_contact(book)
+        elif choice == "2":
+            handle_view_all(book)
+        elif choice == "3":
+            handle_search(book)
+        elif choice == "4":
+            handle_update(book)
+        elif choice == "5":
+            handle_delete(book)
+        elif choice == "6":
+            handle_toggle_favorite(book)
+        elif choice == "7":
+            handle_sort_menu(book)
+        elif choice == "8":
+            handle_export(book)
+        elif choice == "9":
+            handle_statistics(book)
+        elif choice == "10":
+            print_help()
+        elif choice == "11":
+            print("\n Thank you for using the Python Contact Book. Goodbye!")
+            break
+
+        if choice != "11":
+            input("\nPress Enter to return to the main menu...")
+
+
+if __name__ == "__main__":
+    main()
+
+output:
+
+*****************************************************************
+            PYTHON CONTACT BOOK APPLICATION  
+              CodSoft Internship Task 5 (Extended)
+*****************************************************************
+
+ Loaded 0 existing contact(s) from 'contacts.json'.
+
+========================= MAIN MENU =========================
+ [1]  Add a New Contact
+ [2]  View All Contacts
+ [3]  Search Contacts
+ [4]  Update a Contact
+ [5]  Delete a Contact
+ [6]  Toggle Favorite Status
+ [7]  Sort / View Options
+ [8]  Export Contacts to CSV
+ [9]  View Statistics
+ [10] Help / About
+ [11] Exit
+================================================================
+
+Enter your choice (1-11): 1
+
+--- ADD A NEW CONTACT ---
+
+Enter full name: Meghana
+Enter phone number: 9876543210
+Enter email address (optional): meghana@gmail.com
+Enter address (optional): Hyderabad
+Enter any notes (optional): College Friend
+Mark as favorite? (y/n): y
+
+Contact 'Meghana' added successfully with ID 1.
+
+Press Enter to return to the main menu...
